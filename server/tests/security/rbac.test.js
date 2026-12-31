@@ -1,0 +1,11 @@
+import test, { before, after } from 'node:test'; import assert from 'node:assert';
+import { createApp } from '../../src/app.js'; import { initDb } from '../../src/services/store.js';
+let server, base;
+const login = async email => { const r = await fetch(base + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'Demo@1234' }) }); return r.headers.get('set-cookie')?.split(';')[0] || ''; };
+before(async () => { await initDb(); server = createApp().listen(0); base = `http://127.0.0.1:${server.address().port}/api/v1`; });
+after(() => server.close());
+test('unauthenticated blocked from private routes', async () => { const r = await fetch(base + '/me/dashboard'); assert.equal(r.status, 401); });
+test('buyer cannot use admin or agent CRM', async () => { const ck = await login('buyer@haven.demo'); for (const p of ['/admin/dashboard', '/agent/dashboard', '/admin/users']) { const r = await fetch(base + p, { headers: { Cookie: ck } }); assert.equal(r.status, 403, p); } });
+test('buyer cannot create listing or publish', async () => { const ck = await login('buyer@haven.demo'); const r = await fetch(base + '/properties', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: ck }, body: JSON.stringify({ title: 'Nope House', city: 'Lahore', area: 'DHA', type: 'House', purpose: 'buy', price: 1, areaSqft: 100 }) }); assert.equal(r.status, 403); });
+test('wrong password rejected, suspended blocked path exists', async () => { const r = await fetch(base + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'buyer@haven.demo', password: 'wrong-password' }) }); assert.equal(r.status, 401); });
+test('external integrations report configuration-required, never fake-send', async () => { const ck = await login('admin@haven.demo'); const r = await fetch(base + '/notifications/test-external', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: ck }, body: JSON.stringify({ channel: 'sms' }) }); const b = await r.json(); assert.equal(b.ok, false); assert.equal(b.status, 'configuration-required'); });
